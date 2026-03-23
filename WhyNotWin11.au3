@@ -393,6 +393,7 @@ EndFunc   ;==>ProcessCMDLine
 Func RunChecks($sDrive = Null, $bWinPE = False)
 
 	Local $aResults[11][3]
+	Local $aDiskReadiness
 
 	$aResults[0][0] = _ArchCheck()
 	$aResults[0][1] = @error
@@ -439,10 +440,19 @@ Func RunChecks($sDrive = Null, $bWinPE = False)
 			$aResults[5][2] = -1
 	EndSelect
 
-	If $bWinPE Then
-		$aResults[6][0] = True
-		$aResults[6][1] = -1
-		$aResults[6][2] = -1
+	$aDiskReadiness = _GetDiskReadiness($sDrive)
+	If $aDiskReadiness[0] Then
+		If $bWinPE Then
+			$aResults[6][0] = $aDiskReadiness[4]
+		Else
+			$aResults[6][0] = $aDiskReadiness[2]
+		EndIf
+		$aResults[6][1] = $aDiskReadiness[5]
+		$aResults[6][2] = $aDiskReadiness[6]
+	ElseIf $bWinPE Then
+		$aResults[6][0] = False
+		$aResults[6][1] = -2
+		$aResults[6][2] = "Unable to query disks"
 	Else
 		Local $aDisks, $aPartitions
 		_GetDiskInfoFromWmi($aDisks, $aPartitions, 1)
@@ -459,14 +469,24 @@ Func RunChecks($sDrive = Null, $bWinPE = False)
 	$aResults[8][1] = @error
 	$aResults[8][2] = @extended
 
-	If $bWinPE Then
-		$aResults[9][0] = _SpaceCheck(-1)
-		$aResults[9][1] = @error
-		$aResults[9][2] = @extended
+	If IsArray($aDiskReadiness) And $aDiskReadiness[0] Then
+		If $bWinPE Then
+			$aResults[9][0] = $aDiskReadiness[4]
+		Else
+			$aResults[9][0] = $aDiskReadiness[3]
+		EndIf
+		$aResults[9][1] = $aDiskReadiness[10]
+		$aResults[9][2] = $aDiskReadiness[7]
 	Else
-		$aResults[9][0] = _SpaceCheck($sDrive)
-		$aResults[9][1] = @error
-		$aResults[9][2] = @extended
+		If $bWinPE Then
+			$aResults[9][0] = _SpaceCheck(-1)
+			$aResults[9][1] = @error
+			$aResults[9][2] = @extended
+		Else
+			$aResults[9][0] = _SpaceCheck($sDrive)
+			$aResults[9][1] = @error
+			$aResults[9][2] = @extended
+		EndIf
 	EndIf
 
 	$aResults[10][0] = _TPMCheck()
@@ -989,19 +1009,16 @@ Func Main(ByRef $aResults, ByRef $aExtended, ByRef $aSkips, ByRef $aOutput, $bFU
 		GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "Check Skipped"))
 	Else
 		If $aResults[6][0] Then
-			If $aResults[6][1] = -1 And $aResults[6][2] Then
-				_GUICtrlSetState($hCheck[6][0], $iWarn)
-				GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "Clean Install May Be Required"))
-			ElseIf $aResults[6][1] Then
-				_GUICtrlSetState($hCheck[6][0], $iPass)
-				GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "GPT Detected"))
-			Else
-				_GUICtrlSetState($hCheck[6][0], $iPass)
-				GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "GPT Detected"))
-			EndIf
+			_GUICtrlSetState($hCheck[6][0], $iPass)
+		Else
+			_GUICtrlSetState($hCheck[6][0], $iFail)
+		EndIf
+		If StringInStr(String($aResults[6][2]), "D") Or StringInStr(String($aResults[6][2]), "internal disks") Or StringInStr(String($aResults[6][2]), "Unable to query disks") Then
+			GUICtrlSetData($hCheck[6][2], String($aResults[6][2]))
+		ElseIf $aResults[6][0] Then
+			GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "GPT Detected"))
 		Else
 			GUICtrlSetData($hCheck[6][2], _Translate($aMUI[1], "GPT Not Detected"))
-			_GUICtrlSetState($hCheck[6][0], $iFail)
 		EndIf
 	EndIf
 	#EndRegion
@@ -1053,17 +1070,19 @@ Func Main(ByRef $aResults, ByRef $aExtended, ByRef $aSkips, ByRef $aOutput, $bFU
 		Else
 			_GUICtrlSetState($hCheck[9][0], $iFail)
 		EndIf
-		If $bWinPE Then
-			If StringInStr(_Translate($aMUI[1], "Drive(s) Meet Requirements"), "#") Then
-				GUICtrlSetData($hCheck[9][2], _Translate($aMUI[1], "Clean Install May Be Required") & @CRLF & StringReplace("# " & _Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
-			Else
-				GUICtrlSetData($hCheck[9][2], _Translate($aMUI[1], "Clean Install May Be Required") & @CRLF & StringReplace("# " & _Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
-			EndIf
+		If StringInStr(String($aResults[9][2]), "D") Or StringInStr(String($aResults[9][2]), "internal disks") Then
+			GUICtrlSetData($hCheck[9][2], String($aResults[9][2]))
+		ElseIf $bWinPE Then
+			GUICtrlSetData($hCheck[9][2], _Translate($aMUI[1], "Clean Install May Be Required") & @CRLF & StringReplace("# " & _Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
 		Else
 			If DriveSpaceFree($WINDOWS_DRIVE) <= DriveSpaceTotal($WINDOWS_DRIVE) / 10 Then
 				GUICtrlSetData($hCheck[9][2], _Translate($aMUI[1], "Clean Install May Be Required") & @CRLF & StringReplace("# " & _Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
 			Else
-				GUICtrlSetData($hCheck[9][2], $WINDOWS_DRIVE & " " & $aResults[9][1] & " GB" & @CRLF & StringReplace(_Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
+				If IsNumber($aResults[9][1]) And $aResults[9][1] > 0 Then
+					GUICtrlSetData($hCheck[9][2], String($aResults[9][2]))
+				Else
+					GUICtrlSetData($hCheck[9][2], $WINDOWS_DRIVE & " " & $aResults[9][1] & " GB" & @CRLF & StringReplace(_Translate($aMUI[1], "Drive(s) Meet Requirements"), "#", $aResults[9][2]))
+				EndIf
 			EndIf
 		EndIf
 	EndIf

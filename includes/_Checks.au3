@@ -6,6 +6,8 @@
 
 #include ".\_WMIC.au3"
 
+Global Const $WIN11_STORAGE_GB = 64
+
 
 Func _ArchCheck()
 	Select
@@ -222,6 +224,95 @@ Func _GPTCheck($aDisks)
 		EndIf
 	Next
 EndFunc   ;==>_GPTCheck
+
+Func _GetDiskReadiness($sDrive = Null)
+
+	Local $aDisks, $aPartitions
+	Local $aReturn[11] = [False, False, False, False, False, 0, "", "", "", "", ""]
+	Local $sTargetDrive = $sDrive
+
+	_GetDiskInfoFromWmi($aDisks, $aPartitions, $DiskInfoWmi_TableHeader_No, $DiskInfoWmi_DiskType_All)
+	If @error Then Return $aReturn
+
+	If $sTargetDrive = Null Then $sTargetDrive = EnvGet("SystemDrive")
+	Local $iTargetDisk = __GetTargetDiskNumber($aPartitions, $sTargetDrive)
+
+	$aReturn[0] = True
+
+	For $iLoop = 0 To UBound($aDisks) - 1 Step 1
+		If Not __DiskIsInternal($aDisks, $iLoop) Then ContinueLoop
+
+		Local $iDiskNum = Number($aDisks[$iLoop][0])
+		Local $sInitType = StringUpper(String($aDisks[$iLoop][9]))
+		Local $iDiskSize = Round(Number($aDisks[$iLoop][8]) / 1073741824, 0)
+		Local $bGPT = ($sInitType = "GPT")
+		Local $bSized = ($iDiskSize >= $WIN11_STORAGE_GB)
+		Local $bReady = ($bGPT And $bSized)
+		Local $sSystemTag = ""
+
+		$aReturn[5] += 1
+		If $bReady Then $aReturn[4] = True
+
+		If $iDiskNum = $iTargetDisk Then
+			$aReturn[1] = True
+			$aReturn[2] = $bGPT
+			$aReturn[3] = $bSized
+		EndIf
+
+		If $iDiskNum = $iTargetDisk Then $sSystemTag = "*"
+
+		If $aReturn[6] <> "" Then $aReturn[6] &= "; "
+		If $aReturn[7] <> "" Then $aReturn[7] &= "; "
+		If $aReturn[8] <> "" Then $aReturn[8] &= "; "
+		If $aReturn[9] <> "" Then $aReturn[9] &= @CRLF
+
+		$aReturn[6] &= "D" & $iDiskNum & $sSystemTag & " " & $sInitType & " " & (($bGPT) ? "OK" : "NO")
+		$aReturn[7] &= "D" & $iDiskNum & $sSystemTag & " " & $iDiskSize & "GB " & (($bSized) ? "OK" : "NO")
+		$aReturn[8] &= "D" & $iDiskNum & $sSystemTag & " " & $iDiskSize & "GB " & $sInitType & " " & (($bReady) ? "OK" : "NO")
+		$aReturn[9] &= "Disk " & $iDiskNum & $sSystemTag & ": " & $iDiskSize & "GB, " & $sInitType & ", " & (($bReady) ? "Ready" : "Not Ready")
+		If $bReady Then $aReturn[10] += 1
+	Next
+
+	If Not $aReturn[1] And $aReturn[5] = 1 Then
+		$aReturn[2] = StringInStr($aReturn[6], " OK") > 0
+		$aReturn[3] = StringInStr($aReturn[7], " OK") > 0
+	EndIf
+
+	If $aReturn[5] = 0 Then
+		$aReturn[6] = "No internal disks detected"
+		$aReturn[7] = "No internal disks detected"
+		$aReturn[8] = "No internal disks detected"
+		$aReturn[9] = "No internal disks detected"
+	EndIf
+
+	Return $aReturn
+
+EndFunc   ;==>_GetDiskReadiness
+
+Func __DiskIsInternal(ByRef $aDisks, $iRow)
+
+	Local $sInterface = StringUpper(StringStripWS(String($aDisks[$iRow][4]), $STR_STRIPALL))
+	Switch $sInterface
+		Case "USB", "1394"
+			Return False
+		Case Else
+			Return True
+	EndSwitch
+
+EndFunc   ;==>__DiskIsInternal
+
+Func __GetTargetDiskNumber(ByRef $aPartitions, $sDrive)
+
+	Local $sTarget = StringUpper(StringLeft(String($sDrive), 2))
+	If StringLen($sTarget) <> 2 Then Return -1
+
+	For $iLoop = 0 To UBound($aPartitions) - 1 Step 1
+		If StringUpper(String($aPartitions[$iLoop][6])) = $sTarget Then Return Number($aPartitions[$iLoop][0])
+	Next
+
+	Return -1
+
+EndFunc   ;==>__GetTargetDiskNumber
 #cs
 Func _GPTCheck($iFlag)
 	; Desc ......... : Call _GetDiskInfoFromWmi() to get the disk and partition informations. The selected information will be returned.
